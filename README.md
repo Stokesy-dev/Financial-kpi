@@ -1,8 +1,27 @@
 # 📊 Financial KPI Intelligence Dashboard
 
-An enterprise-grade, TDD-built time-series forecasting and multivariate anomaly detection intelligence platform. It features classical and machine learning forecasting, interactive SHAP-based explainability waterfall charts, and combined confidence scoring for multivariate anomaly events.
+A Streamlit demo of time-series forecasting and multivariate anomaly detection on synthetic business data. It features classical and machine learning forecasting, interactive SHAP-based explainability waterfall charts, and combined confidence scoring for multivariate anomaly events.
 
 ---
+
+## Open the synthetic sample dashboard
+
+With Python 3.11, run these commands from the repository root.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m streamlit run app.py --server.address 127.0.0.1
+```
+
+Open [the local dashboard](http://127.0.0.1:8501/). The first visit creates a synthetic SQLite sample covering 2023–2025. Use **Forecast comparison** to compare Prophet, ARIMA and Random Forest on the same daily holdout, or **Anomaly alerts** to inspect flagged dates and their confidence levels. **Overview** has daily, weekly and monthly data views. **Explainability** retains the SHAP waterfall.
+
+Set `FINANCIAL_KPI_DEMO_DB` to a fresh file path to start a separate synthetic demo. The dashboard leaves an existing file intact and reports an unreadable file instead of replacing it. Use only synthetic datasets with this dashboard.
+
+```text
+Browser → Streamlit → SQLite synthetic transactions → forecast and anomaly models
+```
 
 ## 🚀 Key Features
 
@@ -21,7 +40,7 @@ An enterprise-grade, TDD-built time-series forecasting and multivariate anomaly 
 
 ## 🛠️ Technology Stack
 
-*   **Core**: Python 3.14.5, SQLite3, Pandas, NumPy
+*   **Core**: Python 3.11, SQLite3, Pandas, NumPy
 *   **Forecasting**: Facebook Prophet, Statsmodels (SARIMAX), Scikit-Learn
 *   **Explainability**: SHAP (TreeExplainer)
 *   **Visualization**: Streamlit, Plotly, Plotly Graph Objects
@@ -53,27 +72,6 @@ graph TD
 
 ---
 
-## 🔧 Installation & Setup
-
-1.  **Clone the Repository**:
-    ```bash
-    git clone https://github.com/Stokesy-dev/Financial-kpi.git
-    cd Financial-kpi
-    ```
-
-2.  **Activate Virtual Environment**:
-    ```bash
-    python3 -m venv venv
-    source venv/bin/activate
-    ```
-
-3.  **Install Dependencies**:
-    ```bash
-    pip install -r requirements.txt
-    ```
-
----
-
 ## 📖 CLI Usage Guidelines
 
 The Developer CLI (`main.py`) provides commands for core backend tasks.
@@ -99,23 +97,10 @@ python main.py --mode anomaly --threshold standard
 
 ---
 
-## 🖥️ Streamlit Interactive UI
+## Test
 
-Launch the premium intelligence dashboard:
 ```bash
-streamlit run app.py
+python -m pytest -q
 ```
-### Dashboard Tabs:
-1.  **📂 Raw Data Explorer**: Complete tables and period-level aggregation statistics.
-2.  **📈 Forecast Projection**: Forecast model line charts (Prophet vs. ARIMA vs. Random Forest) with validation metrics comparisons.
-3.  **⚠️ Anomaly Dashboard**: Control room plotting historical metrics with interactive threshold selections and color-coded flags (🔴 High, 🟠 Medium, 🟡 Low confidence).
-4.  **🧠 Explainability (SHAP)**: Select any date in the future forecast horizon to view Plotly-based SHAP Waterfall drivers.
 
----
-
-## 🧪 Test Verification
-
-Run the test suite (11 passing tests checking ingestion, database logic, feature engineering lag bounds, validation timelines, SHAP matrices, and Z-score/Isolation Forest mappings):
-```bash
-PYTHONPATH=. pytest
-```
+The suite covers synthetic data generation, SQLite queries, feature engineering, forecasting, SHAP, anomaly detection and the dashboard’s recovery message for an invalid sample file.

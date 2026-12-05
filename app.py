@@ -1,12 +1,13 @@
 import os
 import sqlite3
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import pandas as pd
 import numpy as np
 import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
 from data.generate_data import generate_synthetic_data
-from models.forecasting import train_and_forecast_all
 from database.db_interface import init_db, insert_transactions, query_aggregated_metrics
 from models.anomaly_detection import compute_univariate_zscore_anomalies, compute_combined_anomalies
 
@@ -15,7 +16,7 @@ st.set_page_config(
     page_title="Financial KPI Intelligence",
     page_icon="📊",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
 
 # Custom premium CSS styling (dark-mode theme with glassmorphism and gradient accents)
@@ -33,7 +34,7 @@ st.markdown("""
         background: linear-gradient(135deg, #1f1235 0%, #0f081d 100%);
         padding: 2.5rem;
         border-radius: 16px;
-        margin-bottom: 2rem;
+        margin-bottom: 1rem;
         border: 1px solid rgba(255, 255, 255, 0.05);
         box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
         text-align: center;
@@ -43,7 +44,7 @@ st.markdown("""
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         font-weight: 800;
-        font-size: 2.8rem;
+        font-size: clamp(1.7rem, 6vw, 2.8rem);
         margin: 0;
         letter-spacing: -0.05em;
     }
@@ -93,52 +94,51 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Database path definition
-DB_PATH = "financial_kpi.db"
+DB_PATH = Path(os.environ.get(
+    "FINANCIAL_KPI_DEMO_DB",
+    Path(__file__).with_name("financial_kpi_synthetic_demo.db"),
+)).resolve()
 
-# Bootstrapping helper
+
 @st.cache_resource
 def bootstrap_database(db_path):
-    """Initializes the database and seeds it with data if empty or outdated."""
-    if os.path.exists(db_path):
+    """Create the synthetic sample only when the path is absent."""
+    if db_path.exists():
+        return
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=db_path.parent) as folder:
+        draft = Path(folder) / "synthetic.db"
+        init_db(draft)
+        seed = generate_synthetic_data(start_date="2023-01-01", end_date="2025-12-31")
+        insert_transactions(draft, seed)
         try:
-            conn = sqlite3.connect(db_path)
-            c = conn.cursor()
-            c.execute("SELECT COUNT(*) FROM transactions WHERE business_unit = 'saas' AND type = 'cost' AND amount > 500")
-            has_anoms = c.fetchone()[0] > 0
-            conn.close()
-            
-            if not has_anoms:
-                # Outdated DB without anomalies, delete and recreate
-                os.remove(db_path)
-        except Exception:
-            # If any database error occurs, clear it
-            if os.path.exists(db_path):
-                os.remove(db_path)
-                
-    if not os.path.exists(db_path):
-        init_db(db_path)
-        df_seed = generate_synthetic_data(start_date="2023-01-01", end_date="2025-12-31")
-        insert_transactions(db_path, df_seed)
-        return True
-    return False
+            os.link(draft, db_path)
+        except FileExistsError:
+            pass
 
-# Trigger bootstrap
-bootstrapped = bootstrap_database(DB_PATH)
 
-# Forecasting cache helper
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner="Fitting the three forecast models…")
 def run_forecast_pipeline(df_data):
-    """Fitted models run and results are cached to ensure dashboard interactivity."""
+    from models.forecasting import train_and_forecast_all
+
     return train_and_forecast_all(df_data, forecast_horizon=90)
+
 
 # Main layout header
 st.markdown("""
 <div class="header-container">
     <h1 class="header-title">Financial KPI Intelligence</h1>
-    <div class="header-subtitle">Continuous Anomaly Detection & Revenue Forecasting Dashboard</div>
+    <div class="header-subtitle">Synthetic data demo · Forecast comparison and anomaly alerts</div>
 </div>
 """, unsafe_allow_html=True)
+
+view = st.segmented_control(
+    "Dashboard view",
+    ["Overview", "Forecast comparison", "Anomaly alerts", "Explainability"],
+    default="Overview",
+    key="dashboard_view",
+    selection_mode="single",
+) or "Overview"
 
 # Sidebar Filter Section
 st.sidebar.markdown("<h2 style='font-weight: 600; font-size: 1.3rem; margin-bottom: 1rem;'>Control Panel</h2>", unsafe_allow_html=True)
@@ -164,14 +164,31 @@ metric = st.sidebar.selectbox(
     }.get(x, x)
 )
 
-frequency = st.sidebar.selectbox(
-    "Time Granularity",
-    options=["D", "W", "M"],
-    format_func=lambda x: "📅 Daily" if x == "D" else "🗓️ Weekly" if x == "W" else "🗂️ Monthly"
-)
+frequency = "D"
+if view == "Overview":
+    frequency = st.sidebar.selectbox(
+        "Time Granularity",
+        options=["D", "W", "M"],
+        format_func=lambda option: {"D": "Daily", "W": "Weekly", "M": "Monthly"}[option],
+    )
+else:
+    st.caption("Daily synthetic observations from 2023–2025.")
 
-# Load the aggregated metric from database
-df_metric = query_aggregated_metrics(DB_PATH, business_unit, metric, frequency)
+try:
+    bootstrap_database(DB_PATH)
+    df_metric = query_aggregated_metrics(DB_PATH, business_unit, metric, frequency)
+except (OSError, sqlite3.Error, pd.errors.DatabaseError):
+    st.error("The synthetic database could not be opened. Set FINANCIAL_KPI_DEMO_DB to a fresh file path and restart.")
+    st.stop()
+
+if df_metric.empty:
+    st.warning("No sample data matches the selected filters.")
+    st.stop()
+
+if view in ("Forecast comparison", "Explainability") and len(df_metric) < 150:
+    st.warning("Forecast comparison needs at least 150 daily sample observations. Choose a different metric or sample database.")
+    st.stop()
+
 
 # Compute basic statistics for cards
 if not df_metric.empty:
@@ -212,16 +229,7 @@ if not df_metric.empty:
         
     st.markdown("<br>", unsafe_allow_html=True)
 
-# Tabs definitions
-tab1, tab2, tab3, tab4 = st.tabs([
-    "📂 Raw Data Explorer", 
-    "📈 Forecast Projection", 
-    "⚠️ Anomaly Dashboard", 
-    "🧠 Explainability (SHAP)"
-])
-
-# TAB 1: Raw Data & EDA Explorer
-with tab1:
+if view == "Overview":
     st.markdown("### Exploratory Data Analysis & Raw Table")
     
     col_left, col_right = st.columns([2, 1])
@@ -241,8 +249,8 @@ with tab1:
         st.info("💡 Note: The metrics displayed above are queried dynamically from the database and aggregated on-the-fly.")
 
 # TAB 2: Forecast Projection (Prophet, ARIMA, and Random Forest models)
-with tab2:
-    st.markdown("### Forecasting Models Comparison & Projection")
+if view == "Forecast comparison":
+    st.subheader("Forecast comparison")
     
     if df_metric.empty:
         st.warning("No data found for the selected options.")
@@ -257,7 +265,11 @@ with tab2:
             )
             
         # Run forecasting pipeline (cached)
-        forecasts = run_forecast_pipeline(df_metric)
+        try:
+            forecasts = run_forecast_pipeline(df_metric)
+        except (ValueError, RuntimeError, OSError):
+            st.error("The forecast models could not finish for this sample.")
+            st.stop()
         metrics = forecasts['metrics']
         
         # Create a customized dark-themed Plotly figure
@@ -414,7 +426,7 @@ with tab2:
         
         # Display statistical metrics comparison
         st.markdown("<h4 style='font-weight:600; margin-top:1.5rem;'>Model Accuracy Comparison (Validation Set)</h4>", unsafe_allow_html=True)
-        st.markdown("Metrics are evaluated on the final 90-day held-out quarter against clean baseline targets:")
+        st.markdown("Metrics compare predictions with observed synthetic values in the final 90-day holdout.")
         
         col_m1, col_m2, col_m3 = st.columns(3)
         with col_m1:
@@ -455,8 +467,8 @@ with tab2:
         st.success(f"🏆 **{best_model}** has the lowest MAE of **{lower_mae:,.2f}** on the validation quarter, indicating it has the lowest prediction error.")
 
 # TAB 3: Anomaly Dashboard (Multivariate Isolation Forest & Combined Confidence Scores)
-with tab3:
-    st.markdown("### Anomaly Detection Control Room")
+if view == "Anomaly alerts":
+    st.subheader("Anomaly alerts")
     
     col_ctrl1, col_ctrl2 = st.columns([1, 3])
     with col_ctrl1:
@@ -587,14 +599,18 @@ with tab3:
             st.success("✅ No anomalies detected for the selected period under this threshold.")
 
 # TAB 4: Explainability (SHAP)
-with tab4:
+if view == "Explainability":
     st.markdown("### Explainable AI Predictions (SHAP Waterfall Plots)")
     
     if df_metric.empty:
         st.warning("No data found for the selected options.")
     else:
         # Load pre-computed forecasts containing SHAP data
-        forecasts = run_forecast_pipeline(df_metric)
+        try:
+            forecasts = run_forecast_pipeline(df_metric)
+        except (ValueError, RuntimeError, OSError):
+            st.error("The forecast models could not finish for this sample.")
+            st.stop()
         shap_data = forecasts['shap_data']
         
         st.markdown("""
