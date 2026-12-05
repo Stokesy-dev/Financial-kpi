@@ -104,3 +104,7 @@ python -m pytest -q
 ```
 
 The suite covers synthetic data generation, SQLite queries, feature engineering, forecasting, SHAP, anomaly detection and the dashboard’s recovery message for an invalid sample file.
+
+### Public dashboard container
+
+The root Dockerfile runs Streamlit on `PORT` (default 10000) and seeds synthetic data in temporary SQLite storage. Deploy it as a free Docker web service without connecting a data source or adding credentials. Forecast comparison fits the existing models on demand.
